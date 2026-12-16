@@ -269,6 +269,14 @@ export function createApp({ dbPath = ':memory:', adminPassword, secureCookies = 
           if (!ready) throw new AppError('Сначала настройте обработку данных.',503);
           return send(201,privacy.issueInvite(body.name));
         }
+        if (privacyMode && path==='/api/admin/privacy/shared-invites' && req.method==='POST') {
+          if (!ready) throw new AppError('Сначала настройте обработку данных.',503);
+          return send(201,privacy.issueSharedInvite());
+        }
+        const revokeShared=privacyMode && path.match(/^\/api\/admin\/privacy\/shared-invites\/(\d+)\/revoke$/);
+        if (revokeShared && req.method==='POST') {
+          privacy.revokeSharedInvite(Number(revokeShared[1])); return send(200,{ok:true});
+        }
         const revokeInvite=privacyMode && path.match(/^\/api\/admin\/privacy\/invites\/(\d+)\/revoke$/);
         if (revokeInvite && req.method==='POST') {
           privacy.revokeInvite(Number(revokeInvite[1])); return send(200,{ok:true});

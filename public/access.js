@@ -3,7 +3,8 @@ const match = location.pathname.match(/^\/t\/([A-Za-z0-9_-]+)\//);
 const base = match ? '/t/' + match[1] : '';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c =>
   ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
-let state, view = new URLSearchParams(location.search).get('view')==='register' ? 'register' : 'login';
+const sharedInvite = new URLSearchParams(location.hash.slice(1)).get('invite') || '';
+let state, view = sharedInvite || new URLSearchParams(location.search).get('view')==='register' ? 'register' : 'login';
 async function request(path, data, global = false) {
   const response = await fetch((global ? '' : base) + path, data === undefined ? {cache:'no-store'} : {
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)
@@ -36,13 +37,13 @@ function render() {
   } else if (state.signedIn) {
     content = '<p>Подтвердите приглашение и согласие для доступа к турниру.</p>' + documents() +
       '<form class="form-stack" data-form="join">' +
-      (state.member ? '' : field('Код приглашения','invite','text','autocomplete="off" maxlength="100"')) +
+      (state.member || sharedInvite ? '' : field('Код приглашения','invite','text','autocomplete="off" maxlength="100"')) +
       consentField() + submit('Подтвердить доступ') + '</form>' + action('Выйти из аккаунта','logout');
   } else if (view === 'register') {
-    content = '<p>Введите ФИО и личный код приглашения от организатора.</p>' + documents() +
+    content = '<p>' + (sharedInvite ? 'Введите ФИО и подтвердите согласие для входа в турнир.' : 'Введите ФИО и личный код приглашения от организатора.') + '</p>' + documents() +
       '<form class="form-stack" data-form="register">' +
       field('ФИО','name','text','autocomplete="name" maxlength="100"') +
-      field('Код приглашения','invite','text','autocomplete="off" maxlength="100"') +
+      (sharedInvite ? '' : field('Код приглашения','invite','text','autocomplete="off" maxlength="100"')) +
       consentField() + submit('Зарегистрироваться') + '</form>' + action('Уже есть аккаунт','login');
   } else {
     content = '<p>Войдите с кодом доступа или зарегистрируйтесь по личному приглашению.</p>' +
@@ -82,7 +83,8 @@ root.addEventListener('submit', async event => {
       await request('/api/login',data); view='login'; await load(); return;
     }
     if (form.dataset.form === 'join' || form.dataset.form === 'register') {
-      const payload={...data,consent:form.elements.consent.checked,version:state.documents.version};
+    const payload={...data,...(sharedInvite ? {invite:sharedInvite} : {}),
+      consent:form.elements.consent.checked,version:state.documents.version};
       if (form.dataset.form === 'join') {
         await request('/api/access/join',payload); location.reload(); return;
       }

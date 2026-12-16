@@ -53,6 +53,8 @@ export function privacyStore(store) {
     'CREATE TABLE IF NOT EXISTS privacy_invites (' +
     'id INTEGER PRIMARY KEY AUTOINCREMENT, target_key TEXT NOT NULL, target_name TEXT NOT NULL,' +
     'token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, used_at TEXT, revoked_at TEXT);' +
+    'CREATE TABLE IF NOT EXISTS privacy_shared_invites (' +
+    'id INTEGER PRIMARY KEY AUTOINCREMENT, token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, revoked_at TEXT);' +
     'CREATE TABLE IF NOT EXISTS privacy_members (' +
     'user_id INTEGER PRIMARY KEY REFERENCES users(id), invite_id INTEGER REFERENCES privacy_invites(id),' +
     'approved_at TEXT NOT NULL, revoked_at TEXT);' +
@@ -94,6 +96,24 @@ export function privacyStore(store) {
       throw new AppError('Приглашение недействительно или выдано для другого имени.', 403);
     return invite;
   }
+  function isSharedInvite(token) {
+    return typeof token === 'string' && token.length === 32 && !!get(
+      'SELECT 1 FROM privacy_shared_invites WHERE token_hash=? AND revoked_at IS NULL', hash(token)
+    );
+  }
+  function issueSharedInvite() {
+    return transaction(() => {
+      const token = randomToken(), time = now();
+      run('UPDATE privacy_shared_invites SET revoked_at=? WHERE revoked_at IS NULL', time);
+      const id = Number(run('INSERT INTO privacy_shared_invites(token_hash,created_at) VALUES(?,?)',
+        hash(token), time).lastInsertRowid);
+      return { id, token };
+    });
+  }
+  function revokeSharedInvite(id) {
+    if (!run('UPDATE privacy_shared_invites SET revoked_at=? WHERE id=? AND revoked_at IS NULL', now(), id).changes)
+      throw new AppError('Активная ссылка не найдена.', 404);
+  }
   function checkConsent(input, docs) {
     if (!docs || input.consent !== true || input.version !== docs.version)
       throw new AppError('Откройте актуальный текст согласия и подтвердите его.', 409);
@@ -120,7 +140,7 @@ export function privacyStore(store) {
   }
   function register(input, docs) {
     checkConsent(input, docs);
-    const name = validName(input.name), invite = inviteFor(input.invite, name);
+    const name = validName(input.name), invite = isSharedInvite(input.invite) ? null : inviteFor(input.invite, name);
     return store.register(name, id => grant(id, invite, docs));
   }
   function join(userId, input, docs) {
@@ -129,7 +149,10 @@ export function privacyStore(store) {
       const user = get('SELECT * FROM users WHERE id=?', userId);
       if (!user) throw new AppError('Войдите в аккаунт.', 401);
       const member = get('SELECT * FROM privacy_members WHERE user_id=? AND revoked_at IS NULL', userId);
-      const invite = member ? null : inviteFor(input.invite, user.name);
+      const previous = get('SELECT * FROM privacy_members WHERE user_id=?', userId);
+      if (!member && previous?.revoked_at && isSharedInvite(input.invite))
+        throw new AppError('Доступ закрыт. Обратитесь к организатору за личным приглашением.', 403);
+      const invite = member || isSharedInvite(input.invite) ? null : inviteFor(input.invite, user.name);
       if (hasAccess(userId, docs.version)) throw new AppError('Согласие уже сохранено.', 409);
       grant(userId, invite, docs);
     });
@@ -159,6 +182,7 @@ export function privacyStore(store) {
   }
   function summary(version) {
     return {
+      sharedInvite: get('SELECT id,created_at AS createdAt FROM privacy_shared_invites WHERE revoked_at IS NULL ORDER BY id DESC LIMIT 1') || null,
       invites: all('SELECT id,target_name AS name,created_at AS createdAt,used_at AS usedAt,revoked_at AS revokedAt ' +
         'FROM privacy_invites ORDER BY id DESC LIMIT 200'),
       records: all('SELECT c.id,u.name,c.version,c.accepted_at AS acceptedAt,c.withdrawn_at AS withdrawnAt ' +
@@ -201,7 +225,7 @@ export function privacyStore(store) {
     };
     return visit(state);
   }
-  const result = { hasAccess, isMember, issueInvite, register, join, withdraw, revokeInvite, revokeMember, summary, consentRecord, redactState };
+  const result = { hasAccess, isMember, issueInvite, issueSharedInvite, revokeSharedInvite, register, join, withdraw, revokeInvite, revokeMember, summary, consentRecord, redactState };
   stores.set(store, result);
   return result;
 }

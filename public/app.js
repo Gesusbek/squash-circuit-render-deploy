@@ -909,7 +909,11 @@ function privacyAdmin() {
     input('Срок хранения','retention',c.retention,'Укажите срок и момент его отсчёта')+
     input('Место хранения и получатели','location',c.location,'Укажите фактические хостинг, базу и обработчиков')+
     '<button class="btn btn-primary" type="submit" '+(p.enabled?'':'disabled')+'>Сохранить документы</button></form></section>'+
-    '<section class="panel"><h2>Приглашения</h2><p class="muted">Создайте личное приглашение и передайте код адресату по закрытому каналу. Существующий аккаунт сохранит баланс.</p>'+
+    '<section class="panel"><h2>Общая ссылка для регистрации</h2><p class="muted">Отправьте одну ссылку участникам. По ней они введут ФИО, подтвердят согласие и получат доступ. Любой, кому перешлют ссылку, тоже сможет зарегистрироваться.</p>'+
+    '<div class="form-actions">'+button(p.sharedInvite?'Создать новую ссылку':'Создать ссылку','privacy-shared-create','primary')+
+    (p.sharedInvite?button('Отозвать ссылку','privacy-shared-revoke','secondary','','data-id="'+p.sharedInvite.id+'"'):'')+'</div>'+
+    (p.sharedInvite?'<p class="hint">Ссылка действует с '+date(p.sharedInvite.createdAt)+'. Новая ссылка отключит прежнюю.</p>':'')+'</section>'+
+    '<section class="panel"><h2>Личные приглашения</h2><p class="muted">Создайте личное приглашение и передайте код адресату по закрытому каналу. Существующий аккаунт сохранит баланс.</p>'+
     '<form class="form-stack" data-form="privacy-invite">'+input('ФИО приглашённого','name','','ФИО участника')+
     '<button class="btn btn-primary" type="submit" '+(ready?'':'disabled')+'>Создать приглашение</button></form>'+
     '<div class="privacy-list">'+p.invites.map(i=>'<div class="privacy-row"><span><strong>'+esc(i.name)+'</strong><small>'+
@@ -1110,6 +1114,24 @@ async function handleAction(el) {
       'Отозвать','privacy-confirm-withdraw');
     case 'privacy-confirm-withdraw':
       await api('/api/access/withdraw',{}); location.assign('/t/'+tournamentPath+'/access'); return;
+    case 'privacy-shared-create':
+      if (state.privacy?.sharedInvite) return confirmAction('Создать новую ссылку?',
+        'Старая ссылка перестанет работать. Доступ зарегистрированных участников сохранится.',
+        'Создать','privacy-confirm-shared-create');
+    case 'privacy-confirm-shared-create': {
+      const invite=await api('/api/admin/privacy/shared-invites',{});
+      const url=location.origin+'/t/'+(tournamentPath || 'main')+'/access#invite='+encodeURIComponent(invite.token);
+      await refresh();
+      return showDialog('Общая ссылка', '<p class="muted">Скопируйте и отправьте участникам. Ссылка показывается один раз.</p>'+
+        '<div class="code-box" id="secret-code">'+esc(url)+'</div><div class="form-actions">'+
+        button('Скопировать','copy-code','secondary')+button('Готово','close-dialog','primary')+'</div>');
+    }
+    case 'privacy-shared-revoke': return confirmAction('Отозвать общую ссылку?',
+      'Новые регистрации по ней прекратятся. Доступ зарегистрированных участников сохранится.',
+      'Отозвать','privacy-confirm-shared-revoke',id);
+    case 'privacy-confirm-shared-revoke':
+      await api('/api/admin/privacy/shared-invites/'+id+'/revoke',{}); closeDialog(); await refresh();
+      return toast('Ссылка отозвана.');
     case 'privacy-record': {
       const r=await api('/api/admin/privacy/consents/'+id);
       return showDialog('Запись согласия', '<p>'+esc(r.name)+' · '+esc(r.accepted_at)+'</p>'+
