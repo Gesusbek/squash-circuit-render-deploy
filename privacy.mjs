@@ -207,15 +207,19 @@ export function privacyStore(store) {
       'JOIN privacy_consents c ON c.user_id=u.id WHERE m.revoked_at IS NULL AND c.withdrawn_at IS NULL AND c.version=?',
       version
     ).map(r => r.name_key));
-    const hidden = new Map(state.players.filter(p => !permitted.has(nameKey(p.name)))
+    const unconfirmed = new Set(state.players.filter(p => !permitted.has(nameKey(p.name))).map(p => nameKey(p.name)));
+    const revoked = new Set(all(
+      'SELECT u.name_key FROM users u JOIN privacy_members m ON m.user_id=u.id WHERE m.revoked_at IS NOT NULL'
+    ).map(r => r.name_key));
+    const hidden = new Map(state.players.filter(p => unconfirmed.has(nameKey(p.name)) && revoked.has(nameKey(p.name)))
       .map(p => [nameKey(p.name), 'Игрок №' + p.id]));
-    state.ratingHistory = state.ratingHistory.filter(r => !hidden.has(nameKey(r.name)));
+    state.ratingHistory = state.ratingHistory.filter(r => !unconfirmed.has(nameKey(r.name)));
     const visit = value => {
       if (typeof value === 'string') return hidden.get(nameKey(value)) || value;
       if (Array.isArray(value)) return value.map(visit);
       if (!value || typeof value !== 'object') return value;
       const copy = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, visit(v)]));
-      if (typeof value.name === 'string' && hidden.has(nameKey(value.name)) && 'effectiveRating' in value) {
+      if (typeof value.name === 'string' && unconfirmed.has(nameKey(value.name)) && 'effectiveRating' in value) {
         copy.rating = null;
         copy.effectiveRating = null;
         copy.ratedMatches = 0;
