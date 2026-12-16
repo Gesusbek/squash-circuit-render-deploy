@@ -22,10 +22,10 @@ function render() {
       ${state.admin ? button('Выйти из кабинета','logout') : button('Вход организатора','login','primary')}</div></header>
     <main class="portal-main">
       <section class="portal-hero"><div class="eyebrow">Squash Circuit</div><h1>Турниры</h1>
-      <p>Откройте турнир, чтобы посмотреть матчи, расписание и результаты.</p>
+      <p>${state.admin ? 'Управляйте турнирами и приглашениями.' : 'Турниры доступны по личному приглашению организатора.'}</p>
       ${state.admin ? button('Создать турнир','create','light') : ''}</section>
-      <div class="portal-heading"><div><h2>Все турниры</h2><p>${state.tournaments.length} в каталоге</p></div>
-        ${state.admin ? '<span class="status open">Организатор</span>' : ''}</div>
+      ${state.closed && !state.admin ? '<div class="notice portal-network">Откройте ссылку на турнир, которую прислал организатор.</div>' : ''}
+      ${state.closed && !state.admin ? '' : '<div class="portal-heading"><div><h2>Все турниры</h2><p>'+state.tournaments.length+' в каталоге</p></div>'+(state.admin ? '<span class="status open">Организатор</span>' : '')+'</div>'}
       <div class="portal-grid">${state.tournaments.map(t=>`<article class="portal-card">
         <div class="portal-card-icon"><img src="/favicon.svg" width="32" height="32" alt=""></div>
         <h3>${esc(t.title)}</h3><div class="portal-card-actions">

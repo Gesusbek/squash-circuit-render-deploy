@@ -36,7 +36,7 @@ function legacyOdds(a, b) {
   const probability = Math.max(0.1, Math.min(0.9, 1 / (1 + 10 ** ((b-a)/400))));
   return [Math.round(100/probability), Math.round(100/(1-probability))];
 }
-function validName(value) {
+export function validName(value) {
   const name = cleanName(value);
   if (name.length < 3 || name.length > 100 || !/^[\p{L}\p{M}][\p{L}\p{M}\s.'’\-]*$/u.test(name))
     throw new AppError('Укажите ФИО буквами, от 3 до 100 символов.');
@@ -553,12 +553,13 @@ export function createStore(filename) {
   function generate() {
     return transaction(() => { requireEditable(); if (generated()) throw new AppError('Сетка уже создана.', 409); generateInternal(); });
   }
-  function register(rawName) {
+  function register(rawName, afterInsert = null) {
     const name = validName(rawName), key = nameKey(name), code = randomToken();
     return transaction(() => {
       if (get('SELECT id FROM users WHERE name_key=?', key)) throw new AppError('Это ФИО уже зарегистрировано.', 409);
       const id = Number(run('INSERT INTO users(name,name_key,code_hash) VALUES(?,?,?)', name, key, digest(code)).lastInsertRowid);
       run('INSERT INTO ledger(user_id,amount,kind) VALUES(?,1000,?)', id, 'registration');
+      if (afterInsert) afterInsert(id);
       return { id, code };
     });
   }

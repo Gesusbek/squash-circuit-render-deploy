@@ -100,6 +100,7 @@ function shell(content) {
         <div class="profile-line"><div class="avatar">${esc(profile[0])}</div><div><div class="profile-name">${esc(profile[1])}</div><div class="profile-detail">${esc(profile[2])}</div></div></div>
         ${state.me ? '<button class="side-action" type="button" data-action="logout-user">Выйти как игрок</button>' :
           '<button class="side-action" type="button" data-action="auth-login">Войти как игрок</button>'}
+        ${state.me ? '<button class="side-action" type="button" data-action="privacy-info">Персональные данные</button>' : ''}
         ${state.admin ? '<button class="side-action" type="button" data-action="logout-admin">Выйти из кабинета</button>' : ''}
       </div></div>
     </aside>
@@ -890,15 +891,57 @@ function groupEditorPage() {
     <p class="hint">После начала первого матча группа фиксируется. При перестроении незапущенной группы её ожидающие ставки возвращаются.</p>
   </div>`;
 }
+function privacyAdmin() {
+  const p=state.privacy;
+  if (!p) return '<div class="notice warn">Управление согласиями недоступно.</div>';
+  const c=p.configuration || {}, ready=p.enabled && p.configured;
+  const input=(label,name,value,placeholder,type='text')=>'<label class="field">'+label+
+    '<input class="input" type="'+type+'" name="'+name+'" value="'+esc(value || '')+
+    '" placeholder="'+esc(placeholder)+'" required></label>';
+  const date=value=>value ? esc(new Date(value).toLocaleString('ru-RU')) : '—';
+  return '<div class="admin-layout">' +
+    (!p.enabled ? '<div class="notice warn">Сбор данных отключён в настройках сервера.</div>' : '')+
+    '<section class="panel"><div class="section-head"><h2>Политика и согласие</h2></div>'+
+    '<p class="muted">Укажите реальные сведения об операторе и обработке. Изменение текста потребует повторного согласия участников.</p>'+
+    '<form class="form-stack" data-form="privacy-settings">'+
+    input('ФИО оператора','operator',c.operator,'ФИО организатора')+
+    input('Почта для обращений','contact',c.contact,'name@example.ru','email')+
+    input('Срок хранения','retention',c.retention,'Укажите срок и момент его отсчёта')+
+    input('Место хранения и получатели','location',c.location,'Укажите фактические хостинг, базу и обработчиков')+
+    '<button class="btn btn-primary" type="submit" '+(p.enabled?'':'disabled')+'>Сохранить документы</button></form></section>'+
+    '<section class="panel"><h2>Приглашения</h2><p class="muted">Создайте личное приглашение и передайте код адресату по закрытому каналу. Существующий аккаунт сохранит баланс.</p>'+
+    '<form class="form-stack" data-form="privacy-invite">'+input('ФИО приглашённого','name','','ФИО участника')+
+    '<button class="btn btn-primary" type="submit" '+(ready?'':'disabled')+'>Создать приглашение</button></form>'+
+    '<div class="privacy-list">'+p.invites.map(i=>'<div class="privacy-row"><span><strong>'+esc(i.name)+'</strong><small>'+
+      (i.usedAt?'Использовано':i.revokedAt?'Отозвано':'Действует')+' · '+date(i.createdAt)+'</small></span>'+
+      (!i.usedAt && !i.revokedAt?button('Отозвать','privacy-revoke-invite','secondary','','data-id="'+i.id+'"'):'')+'</div>').join('')+'</div></section>'+
+    '<section class="panel"><h2>Доступ участников</h2><div class="privacy-list">'+
+    p.members.map(m=>'<div class="privacy-row"><span><strong>'+esc(m.name)+'</strong><small>'+
+      (m.active?'Доступ открыт':m.withdrawnAt?'Согласие отозвано':m.revokedAt?'Доступ закрыт':'Ожидает согласия')+
+      '</small></span>'+ (m.approvedAt && !m.revokedAt?button('Закрыть доступ','privacy-revoke-member','secondary','','data-id="'+m.id+'"'):'')+
+      '</div>').join('')+'</div></section>'+
+    '<section class="panel"><h2>Журнал согласий</h2><p class="muted">Последние 200 записей.</p><div class="privacy-list">'+
+    p.records.map(r=>'<div class="privacy-row"><span><strong>'+esc(r.name)+'</strong><small>'+date(r.acceptedAt)+
+      (r.withdrawnAt?' · Отозвано '+date(r.withdrawnAt):'')+'</small></span>'+
+      button('Текст','privacy-record','secondary','','data-id="'+r.id+'"')+'</div>').join('')+'</div></section></div>';
+}
+async function showPrivacyInfo() {
+  const info=await api('/api/access');
+  showDialog('Персональные данные', (info.documents ?
+    '<details class="privacy-document"><summary>Политика</summary><p>'+esc(info.documents.policy)+'</p></details>'+
+    '<details class="privacy-document"><summary>Согласие</summary><p>'+esc(info.documents.consent)+'</p></details>' :
+    '<p class="muted">Политика ещё не настроена.</p>')+
+    (state.me?'<div class="form-actions">'+button('Отозвать согласие','privacy-withdraw','secondary')+'</div>':''));
+}
 function adminPage() {
   if (!state.admin) return adminLogin();
-  const tabs = [['config','Настройки'],['groups','Группы и сетки'],['courts','Корты'],['matches','Матчи'],['users','Регистрации']];
+  const tabs = [['config','Настройки'],['groups','Группы и сетки'],['courts','Корты'],['matches','Матчи'],['users','Регистрации'],['privacy','Согласия']];
   return heading('Кабинет организатора','Настройка турнира, управление матчами и участниками.')+
     (state.network?.phoneUrl ? '<div class="notice lan-notice"><span>Для телефона в той же сети Wi-Fi · <a href="'+
       esc(state.network.phoneUrl)+'">'+esc(state.network.phoneUrl)+'</a></span>'+button('Скопировать ссылку','phone-link','secondary')+'</div>' : '')+
     '<div class="toolbar"><div class="tabs">'+tabs.map(([v,l])=>'<button type="button" class="tab '+
       (adminTab===v?'active':'')+'" data-action="admin-tab" data-value="'+v+'">'+l+'</button>').join('')+'</div></div>'+
-    (adminTab==='config'?adminConfig():adminTab==='groups'?groupEditorPage():adminTab==='courts'?courtEditorPage():adminTab==='matches'?adminMatches():registrations());
+    (adminTab==='config'?adminConfig():adminTab==='groups'?groupEditorPage():adminTab==='courts'?courtEditorPage():adminTab==='matches'?adminMatches():adminTab==='privacy'?privacyAdmin():registrations());
 }
 function render() {
   if (!state) return;
@@ -921,6 +964,9 @@ function showDialog(title, body, context = null) {
 function closeDialog() { if (dialog.open) dialog.close(); modalContext = null; }
 function authDialog(mode = 'login') {
   const register = mode === 'register';
+  if (state?.closed && register) {
+    location.assign('/t/'+tournamentPath+'/access?view=register'); return;
+  }
   showDialog(register ? 'Регистрация' : 'Вход в аккаунт',
     `<p class="muted">${register ? 'Укажите ФИО. После регистрации вы получите 1 000 виртуальных очков и код доступа.' :
       'Введите ФИО и сохранённый код доступа.'}</p>
@@ -1058,6 +1104,27 @@ async function handleAction(el) {
     case 'auth-login': return authDialog('login');
     case 'auth-register': return authDialog('register');
     case 'rules': return rulesDialog();
+    case 'privacy-info': return showPrivacyInfo();
+    case 'privacy-withdraw': return confirmAction('Отозвать согласие?',
+      'Доступ к турниру закроется. Запись об отзыве сохранится для обработки запроса.',
+      'Отозвать','privacy-confirm-withdraw');
+    case 'privacy-confirm-withdraw':
+      await api('/api/access/withdraw',{}); location.assign('/t/'+tournamentPath+'/access'); return;
+    case 'privacy-record': {
+      const r=await api('/api/admin/privacy/consents/'+id);
+      return showDialog('Запись согласия', '<p>'+esc(r.name)+' · '+esc(r.accepted_at)+'</p>'+
+        '<p class="hint">Версия '+esc(r.version)+(r.withdrawn_at?' · Отозвано '+esc(r.withdrawn_at):'')+'</p>'+
+        '<div class="privacy-document-text">'+esc(r.document)+'</div>'+
+        (r.policy?'<details class="privacy-document"><summary>Политика на момент согласия</summary><p>'+esc(r.policy)+'</p></details>':''));
+    }
+    case 'privacy-revoke-invite': return confirmAction('Отозвать приглашение?',
+      'Код приглашения перестанет работать.','Отозвать','privacy-confirm-invite',id);
+    case 'privacy-confirm-invite':
+      await api('/api/admin/privacy/invites/'+id+'/revoke',{}); closeDialog(); await refresh(); return toast('Приглашение отозвано.');
+    case 'privacy-revoke-member': return confirmAction('Закрыть доступ?',
+      'Сеансы участника будут завершены. История турнира сохранится.','Закрыть доступ','privacy-confirm-member',id);
+    case 'privacy-confirm-member':
+      await api('/api/admin/privacy/members/'+id+'/revoke',{}); closeDialog(); await refresh(); return toast('Доступ закрыт.');
     case 'bet': return betDialog(id,Number(el.dataset.player));
     case 'report-match': return reportDialog(id);
     case 'admin-result': return reportDialog(id,true);
@@ -1388,7 +1455,22 @@ document.addEventListener('submit', async (event) => {
         codeDialog(r.code); await refresh(); break;
       }
       case 'login':
-        await api('/api/login',data); closeDialog(); await refresh(); toast('Вход выполнен.'); break;
+        await api('/api/login',data);
+        if (state.closed && !(await api('/api/access')).hasAccess) {
+          location.assign('/t/'+tournamentPath+'/access'); return;
+        }
+        closeDialog(); await refresh(); toast('Вход выполнен.'); break;
+      case 'privacy-settings':
+        await api('/api/admin/privacy/settings',data,'PUT'); await refresh();
+        toast('Документы сохранены.'); break;
+      case 'privacy-invite': {
+        const invite=await api('/api/admin/privacy/invites',data);
+        await refresh();
+        showDialog('Личное приглашение','<p class="muted">Передайте этот одноразовый код приглашённому по закрытому каналу. Он откроет ссылку на турнир и введёт код.</p>'+
+          '<div class="code-box" id="secret-code">'+esc(invite.token)+'</div><div class="form-actions">'+
+          button('Скопировать','copy-code','secondary')+button('Готово','close-dialog','primary')+'</div>');
+        break;
+      }
       case 'admin-login':
         await api('/api/admin/login',data); draft=null; adminTab='config'; await refresh(); toast('Вход организатора выполнен.'); break;
       case 'config':
@@ -1432,7 +1514,7 @@ async function init() {
   catch { app.innerHTML='<div class="loading">Не удалось подключиться к серверу. '+button('Повторить','retry','primary')+'</div>'; }
 }
 setInterval(async () => {
-  if (!state || dialog.open || (page==='admin' && adminTab==='config') ||
+  if (!state || dialog.open || (page==='admin' && ['config','privacy'].includes(adminTab)) ||
       document.activeElement?.matches('input,select,textarea')) return;
   try {
     const next=await api('/api/state'), snapshot=JSON.stringify(next);

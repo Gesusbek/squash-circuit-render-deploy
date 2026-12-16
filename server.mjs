@@ -6,10 +6,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { AppError, hashPassword, verifyPassword, randomToken } from './store.mjs';
 import { createPlatform } from './platform.mjs';
 import { parseLanCidr } from './network.mjs';
+import { privacyStore, privacyDocuments, privacyConfiguration, savePrivacyConfiguration } from './privacy.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const files = new Map([
   ['/', 'portal.html'], ['/index.html', 'portal.html'], ['/app.js', 'app.js'], ['/portal.js','portal.js'],
+  ['/access.js','access.js'],
   ['/styles.css', 'styles.css'], ['/favicon.svg', 'favicon.svg'], ['/balance.js', 'balance.js'], ['/courts.js', 'courts.js']
 ]);
 const mime = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8',
@@ -38,7 +40,8 @@ async function readJson(req) {
   } catch { throw new AppError('Некорректный JSON.'); }
 }
 export function createApp({ dbPath = ':memory:', adminPassword, secureCookies = false, publicOrigin = '', lanCidr = '',
-  persist = null, onPersistenceError = null } = {}) {
+  persist = null, onPersistenceError = null, privacyMode = true,
+  collectionEnabled = process.env.PERSONAL_DATA_COLLECTION_ENABLED !== '0' } = {}) {
   const lan=lanCidr ? parseLanCidr(lanCidr) : null;
   if (lan && publicOrigin) throw new Error('LAN_CIDR нельзя использовать вместе с PUBLIC_ORIGIN.');
   if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive:true });
@@ -107,7 +110,6 @@ export function createApp({ dbPath = ':memory:', adminPassword, secureCookies = 
         res.writeHead(308,{Location:'/t/'+tournamentId+'/'}); res.end(); return;
       }
       const path=scoped ? scoped[2] || '/' : rawPath;
-      if (req.method==='GET' && scoped && ['/', '/index.html'].includes(path)) return serve('index.html');
       if (req.method==='GET' && !scoped && files.has(path)) return serve(files.get(path));
       const store=platform.tournament(tournamentId).store;
       const userCookie=tournamentId==='main' ? cookieName : cookieName+'_'+tournamentId;
@@ -117,13 +119,37 @@ export function createApp({ dbPath = ':memory:', adminPassword, secureCookies = 
       const legacyAdmin=tournamentId==='main' ? platform.adminSession(userToken) : null;
       const explicitAdmin=platform.adminSession(adminToken);
       const adminAuth=explicitAdmin || legacyAdmin;
+      const privacy=privacyMode ? privacyStore(store) : null;
+      const documents=privacyMode ? privacyDocuments(platform,tournamentId) : null;
+      const ready=!!(collectionEnabled && documents);
+      const playerAccess=!!(userAuth && ready && privacy?.hasAccess(userAuth.user_id,documents.version));
+      if (privacyMode && scoped && req.method==='GET' && path==='/access') return serve('access.html');
+      if (req.method==='GET' && scoped && ['/', '/index.html'].includes(path)) {
+        if (privacyMode && !adminAuth && !playerAccess) return serve('access.html');
+        return serve('index.html');
+      }
       const phoneUrl=adminAuth && lan ? 'http://'+lan.address+':'+req.socket.localPort+
         (scoped ? '/t/'+tournamentId+'/' : '/') : null;
       if (!scoped && req.method==='GET' && path==='/api/platform/state')
-        return send(200,{admin:!!adminAuth,tournaments:platform.list(),network:phoneUrl?{phoneUrl}:null});
+        return send(200,{admin:!!adminAuth,tournaments:!privacyMode || adminAuth ? platform.list() : [],
+          closed:privacyMode,network:phoneUrl?{phoneUrl}:null});
+      if (privacyMode && req.method==='GET' && path==='/api/access')
+        return send(200,{enabled:!!collectionEnabled,configured:!!documents,ready,signedIn:!!userAuth,
+          member:!!userAuth && privacy.isMember(userAuth.user_id),hasAccess:playerAccess,admin:!!adminAuth,documents});
+      const consentRecord=privacyMode && path.match(/^\/api\/admin\/privacy\/consents\/(\d+)$/);
+      if (consentRecord && req.method==='GET') {
+        if (!adminAuth) throw new AppError('Войдите как организатор.',403);
+        return send(200,privacy.consentRecord(Number(consentRecord[1])));
+      }
       if (req.method === 'GET' && path === '/api/state') {
+        if (privacyMode && !adminAuth && !playerAccess)
+          throw new AppError('Войдите по приглашению.',401);
         const state=store.state(userAuth,!!adminAuth);
         state.network=phoneUrl ? {phoneUrl} : null;
+        state.closed=privacyMode;
+        if (privacyMode && adminAuth) state.privacy={enabled:!!collectionEnabled,configured:!!documents,
+          configuration:privacyConfiguration(platform),...privacy.summary(documents?.version)};
+        if (privacyMode && !adminAuth) return send(200,privacy.redactState(state,documents.version));
         return send(200,state);
       }
       if (!['POST','PUT'].includes(req.method) || !path.startsWith('/api/')) throw new AppError('Страница не найдена.', 404);
@@ -134,8 +160,13 @@ export function createApp({ dbPath = ':memory:', adminPassword, secureCookies = 
           throw new AppError('Недопустимый источник.', 403);
       }
       const body = await readJson(req);
+      if (privacyMode && !adminAuth && !playerAccess &&
+          !['/api/login','/api/register','/api/logout','/api/admin/login','/api/access/join','/api/access/withdraw'].includes(path) &&
+          !(!scoped && ['/api/platform/login','/api/platform/logout'].includes(path)))
+        throw new AppError('Войдите по приглашению.',401);
       const user = () => {
         if (!userAuth) throw new AppError('Войдите как участник.', 401);
+        if (privacyMode && !playerAccess) throw new AppError('Подтвердите доступ к турниру.',403);
         return userAuth.user_id;
       };
       const admin = () => { if (!adminAuth) throw new AppError('Войдите как организатор.', 403); };
@@ -174,15 +205,28 @@ export function createApp({ dbPath = ':memory:', adminPassword, secureCookies = 
       }
       if (req.method === 'POST' && path === '/api/register') {
         rateLimit(req, 'register', 100);
-        const result = store.register(body.name);
+        if (privacyMode && !ready) throw new AppError('Регистрация временно недоступна.',503);
+        const result = privacyMode ? privacy.register(body,documents) : store.register(body.name);
         signIn('user', result.id);
         return send(200, { ok:true, code:result.code });
       }
       if (req.method === 'POST' && path === '/api/login') {
         rateLimit(req, 'login', 40);
+        if (privacyMode && !ready) throw new AppError('Доступ участников временно недоступен.',503);
         if (typeof body.code !== 'string' || body.code.length > 200) throw new AppError('Неверное ФИО или код доступа.', 401);
         signIn('user', store.loginUser(body.name, body.code));
         return send(200, { ok:true });
+      }
+      if (privacyMode && req.method==='POST' && path==='/api/access/join') {
+        if (!ready) throw new AppError('Доступ участников временно недоступен.',503);
+        if (!userAuth) throw new AppError('Сначала войдите в аккаунт.',401);
+        privacy.join(userAuth.user_id,body,documents);
+        return send(200,{ok:true});
+      }
+      if (privacyMode && req.method==='POST' && path==='/api/access/withdraw') {
+        if (!userAuth) throw new AppError('Сначала войдите в аккаунт.',401);
+        privacy.withdraw(userAuth.user_id);
+        return send(200,{ok:true});
       }
       if (req.method === 'POST' && path === '/api/admin/login') {
         rateLimit(req, 'admin', 30);
@@ -216,6 +260,23 @@ export function createApp({ dbPath = ':memory:', adminPassword, secureCookies = 
       }
       if (path.startsWith('/api/admin/')) {
         admin();
+        if (privacyMode && path==='/api/admin/privacy/settings' && req.method==='PUT') {
+          if (!collectionEnabled) throw new AppError('Сначала настройте размещение данных.',503);
+          savePrivacyConfiguration(platform,body);
+          return send(200,{ok:true});
+        }
+        if (privacyMode && path==='/api/admin/privacy/invites' && req.method==='POST') {
+          if (!ready) throw new AppError('Сначала настройте обработку данных.',503);
+          return send(201,privacy.issueInvite(body.name));
+        }
+        const revokeInvite=privacyMode && path.match(/^\/api\/admin\/privacy\/invites\/(\d+)\/revoke$/);
+        if (revokeInvite && req.method==='POST') {
+          privacy.revokeInvite(Number(revokeInvite[1])); return send(200,{ok:true});
+        }
+        const revokeMember=privacyMode && path.match(/^\/api\/admin\/privacy\/members\/(\d+)\/revoke$/);
+        if (revokeMember && req.method==='POST') {
+          privacy.revokeMember(Number(revokeMember[1])); return send(200,{ok:true});
+        }
         if (req.method === 'POST' && path === '/api/admin/courts') {
           store.saveCourtSchedule(body.schedule,body.revision);
           return send(200,{ok:true});
