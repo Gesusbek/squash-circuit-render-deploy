@@ -305,6 +305,10 @@ export function createApp({ dbPath = ':memory:', adminPassword, secureCookies = 
           store.applyPlayerReplacement(body.playerId,body.name,body.rating,body.revision,body.confirmed);
           return send(200,{ok:true});
         }
+        if (req.method === 'POST' && path === '/api/admin/bets/reset-preview')
+          return send(200,store.previewBetReset());
+        if (req.method === 'POST' && path === '/api/admin/bets/reset')
+          return send(200,store.resetBets(body.revision,body.confirmed));
         if (req.method === 'PUT' && path === '/api/admin/config') {
           if (!Array.isArray(body.players) || body.players.some(p => !p || typeof p !== 'object'))
             throw new AppError('Некорректный список игроков.');

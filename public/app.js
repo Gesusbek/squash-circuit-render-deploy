@@ -800,6 +800,7 @@ function adminMatches() {
   const tabs=(items,current,action)=>'<div class="tabs">'+items.map(([v,l])=>
     '<button type="button" class="tab '+(current===v?'active':'')+'" data-action="'+action+'" data-value="'+v+'">'+l+'</button>').join('')+'</div>';
   return '<div class="notice admin-ops-notice">«Матч начался» закрывает ставки. После старта можно внести результат. Для исправления откройте «Завершены». Время в расписании ориентировочное.</div>'+
+    '<div class="form-actions">'+button('Удалить все ставки и вернуть очки','reset-bets-preview','danger')+'</div>'+
     '<div class="admin-ops-toolbar">'+
     tabs([['all','Все группы'],['A','Группа A'],['B','Группа B']],adminGroup,'admin-group')+
     tabs([['schedule','По кортам'],['group','По этапам']],adminLayout,'admin-layout')+'</div>'+
@@ -1165,6 +1166,18 @@ async function handleAction(el) {
       return confirmAction('Удалить приглашение?',invite.name+'. Код перестанет работать. Доступ уже зарегистрированного аккаунта сохранится.',
         'Удалить','confirm-delete-invite',id);
     }
+    case 'reset-bets-preview': {
+      const plan=await api('/api/admin/bets/reset-preview',{});
+      return showDialog('Удалить все ставки?','<p>Ставок к возврату '+plan.count+' на '+fmt(plan.stake)+' очков.</p>'+
+        (plan.payout?'<div class="notice warn">Ранее начисленные выигрыши на '+fmt(plan.payout)+' очков будут отменены.</div>':'')+
+        '<p class="hint">История возвратов ('+plan.archivedCount+') также будет удалена. Записи движения баланса сохранятся. Отменить удаление нельзя.</p>'+
+        '<div class="form-actions">'+button('Удалить и вернуть очки','reset-bets-confirm','danger')+
+        button('Отмена','close-dialog','secondary')+'</div>',{type:'reset-bets',revision:plan.revision});
+    }
+    case 'reset-bets-confirm':
+      if (modalContext?.type!=='reset-bets') return;
+      await api('/api/admin/bets/reset',{revision:modalContext.revision,confirmed:true});
+      closeDialog(); await refresh(); return toast('Ставки удалены, очки возвращены.');
     case 'confirm-delete-invite':
       await api('/api/admin/privacy/invites/'+id+'/delete',{confirmed:true});
       closeDialog(); await refresh(); return toast('Приглашение удалено.');

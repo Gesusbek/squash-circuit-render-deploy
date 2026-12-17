@@ -708,6 +708,39 @@ export function createStore(filename) {
       return betId;
     });
   }
+  function betResetPlan() {
+    const bets=all('SELECT * FROM bets ORDER BY id');
+    const refunds=all('SELECT * FROM refunded_bets ORDER BY bet_id');
+    if (bets.some(b=>!['pending','won','lost'].includes(b.status) || !Number.isSafeInteger(b.payout) || b.payout<0))
+      throw new AppError('Обнаружена некорректная ставка. Возврат остановлен.',409);
+    const userIds=[...new Set(bets.map(b=>b.user_id))];
+    const balances=userIds.map(id=>get('SELECT id,balance,debt FROM users WHERE id=?',id));
+    const matchIds=[...new Set(bets.map(b=>b.match_id))];
+    const matches=matchIds.map(id=>get('SELECT id,status FROM matches WHERE id=?',id));
+    const revision=digest(JSON.stringify([bets,refunds,balances,matches]));
+    return {bets,refunds,matches,revision};
+  }
+  function previewBetReset() {
+    const p=betResetPlan();
+    return {count:p.bets.length,archivedCount:p.refunds.length,
+      stake:p.bets.reduce((n,b)=>n+b.stake,0),payout:p.bets.reduce((n,b)=>n+b.payout,0),revision:p.revision};
+  }
+  function resetBets(revision, confirmed) {
+    return transaction(()=>{
+      if (confirmed!==true) throw new AppError('Подтвердите удаление ставок.');
+      const p=betResetPlan();
+      if (revision!==p.revision) throw new AppError('Ставки или балансы изменились. Проверьте возврат ещё раз.',409);
+      for (const b of p.bets) {
+        if (b.payout) creditPoints(b.user_id,-b.payout,'payout-reversal',b.id);
+        creditPoints(b.user_id,b.stake,'refund',b.id);
+      }
+      run('DELETE FROM bets');
+      run('DELETE FROM refunded_bets');
+      for (const m of p.matches) if (m && ['open','waiting'].includes(m.status))
+        run('UPDATE matches SET odds_a_bp=NULL, odds_b_bp=NULL WHERE id=?',m.id);
+      return {count:p.bets.length,archivedCount:p.refunds.length};
+    });
+  }
   function setBettingOpen(id, open) {
     return transaction(()=>{
       integer(id,1,Number.MAX_SAFE_INTEGER,'Некорректный матч.');
@@ -1009,6 +1042,6 @@ export function createStore(filename) {
     };
   }
   return { db, close:() => db.close(), setting, setSetting, register, loginUser, resetUserCode, previewUserDeletion, deleteUser, verifyUser, createSession, session, logout,
-    saveConfig, generate, placeBet, setBettingOpen, startMatch, finishMatch, enterResult, correctResult, submitReport, resolveReport,
+    saveConfig, generate, placeBet, previewBetReset, resetBets, setBettingOpen, startMatch, finishMatch, enterResult, correctResult, submitReport, resolveReport,
     previewGroupEdit, applyGroupEdit, previewPlayerReplacement, applyPlayerReplacement, saveCourtSchedule, state };
 }
