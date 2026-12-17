@@ -281,6 +281,10 @@ export function createApp({ dbPath = ':memory:', adminPassword, secureCookies = 
         if (revokeInvite && req.method==='POST') {
           privacy.revokeInvite(Number(revokeInvite[1])); return send(200,{ok:true});
         }
+        const deleteInvite=privacyMode && path.match(/^\/api\/admin\/privacy\/invites\/(\d+)\/delete$/);
+        if (deleteInvite && req.method==='POST') {
+          privacy.deleteInvite(Number(deleteInvite[1]),body.confirmed); return send(200,{ok:true});
+        }
         const revokeMember=privacyMode && path.match(/^\/api\/admin\/privacy\/members\/(\d+)\/revoke$/);
         if (revokeMember && req.method==='POST') {
           privacy.revokeMember(Number(revokeMember[1])); return send(200,{ok:true});
@@ -293,6 +297,12 @@ export function createApp({ dbPath = ':memory:', adminPassword, secureCookies = 
           return send(200,store.previewGroupEdit(body.layout));
         if (req.method === 'POST' && path === '/api/admin/groups/apply') {
           store.applyGroupEdit(body.layout,body.revision,body.confirmed);
+          return send(200,{ok:true});
+        }
+        if (req.method === 'POST' && path === '/api/admin/players/replace/preview')
+          return send(200,store.previewPlayerReplacement(body.playerId,body.name,body.rating));
+        if (req.method === 'POST' && path === '/api/admin/players/replace/apply') {
+          store.applyPlayerReplacement(body.playerId,body.name,body.rating,body.revision,body.confirmed);
           return send(200,{ok:true});
         }
         if (req.method === 'PUT' && path === '/api/admin/config') {
@@ -315,6 +325,12 @@ export function createApp({ dbPath = ':memory:', adminPassword, secureCookies = 
         }
         const reset = path.match(/^\/api\/admin\/users\/(\d+)\/reset-code$/);
         if (req.method === 'POST' && reset) return send(200, { ok:true, code:store.resetUserCode(Number(reset[1])) });
+        const deleteUser=path.match(/^\/api\/admin\/users\/(\d+)\/(delete-preview|delete)$/);
+        if (deleteUser && req.method==='POST') {
+          const id=Number(deleteUser[1]);
+          if (deleteUser[2]==='delete-preview') return send(200,store.previewUserDeletion(id));
+          store.deleteUser(id,body.revision,body.confirmed); return send(200,{ok:true});
+        }
         const verify = path.match(/^\/api\/admin\/users\/(\d+)\/verify$/);
         if (req.method === 'POST' && verify) {
           store.verifyUser(Number(verify[1]),body.verified);

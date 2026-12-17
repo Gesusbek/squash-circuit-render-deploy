@@ -124,6 +124,11 @@ export function createStore(filename) {
       previous_result TEXT NOT NULL, new_result TEXT NOT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+    CREATE TABLE IF NOT EXISTS player_substitutions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, player_id INTEGER NOT NULL REFERENCES players(id),
+      previous_name TEXT NOT NULL, new_name TEXT NOT NULL, previous_rating REAL, new_rating REAL,
+      refunded_bets INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
     CREATE INDEX IF NOT EXISTS bets_match ON bets(match_id);
     CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
   `);
@@ -206,7 +211,7 @@ export function createStore(filename) {
   const matchOdds = (m,a,b) => m.odds_a_bp != null && m.odds_b_bp != null ? [m.odds_a_bp,m.odds_b_bp] :
     oddsFor({rating:effective(a)},{rating:effective(b)});
   const matches = () => all('SELECT * FROM matches ORDER BY num');
-  const locked = () => !!get("SELECT 1 FROM bets LIMIT 1") ||
+  const locked = () => !!get("SELECT 1 FROM player_substitutions LIMIT 1") || !!get("SELECT 1 FROM bets LIMIT 1") ||
     !!get("SELECT 1 FROM matches WHERE status IN ('started','finished') OR betting_closed_at IS NOT NULL LIMIT 1");
   const generated = () => !!get('SELECT 1 FROM matches LIMIT 1');
   const requireEditable = () => {
@@ -500,6 +505,44 @@ export function createStore(filename) {
           m.betting_closed_at,m.stage,m.group_code,m.round_no,m.slot);
     });
   }
+  function playerReplacementPlan(playerId, rawName, rawRating) {
+    integer(playerId,1,Number.MAX_SAFE_INTEGER,'Выберите игрока.');
+    if (!generated()) throw new AppError('До создания сетки измените состав в настройках.',409);
+    const player=get('SELECT * FROM players WHERE id=?',playerId);
+    if (!player) throw new AppError('Игрок не найден.',404);
+    const name=validName(rawName), key=nameKey(name), rating=ratingValue(rawRating,true);
+    if (get('SELECT 1 FROM players WHERE name_key=?',key))
+      throw new AppError('Игрок с таким ФИО уже есть в составе.');
+    const affected=all('SELECT * FROM matches WHERE a_id=? OR b_id=? ORDER BY num',playerId,playerId);
+    if (affected.some(m=>['started','finished'].includes(m.status)))
+      throw new AppError('У этого игрока уже есть начатые или завершённые матчи. Замена потребует отдельного решения по их результатам.',409);
+    const bets=all('SELECT * FROM bets ORDER BY id').filter(b=>affected.some(m=>m.id===b.match_id));
+    if (bets.some(b=>b.status!=='pending')) throw new AppError('У матча уже рассчитаны ставки.',409);
+    const revision=digest(JSON.stringify([player.id,player.name,player.rating,name,rating,
+      affected.map(m=>[m.id,m.status,m.a_id,m.b_id,m.betting_closed_at]),
+      bets.map(b=>[b.id,b.user_id,b.player_id,b.stake,b.odds_bp,b.status])]));
+    return {player,name,rating,affected,bets,revision};
+  }
+  function previewPlayerReplacement(playerId, name, rating) {
+    const p=playerReplacementPlan(playerId,name,rating);
+    return {oldName:p.player.name,newName:p.name,rating:p.rating<0?null:p.rating,
+      matchCount:p.affected.length,refundCount:p.bets.length,
+      refundPoints:p.bets.reduce((sum,b)=>sum+b.stake,0),revision:p.revision};
+  }
+  function applyPlayerReplacement(playerId, name, rating, revision, confirmed) {
+    return transaction(()=>{
+      if (confirmed!==true) throw new AppError('Подтвердите замену игрока.');
+      const p=playerReplacementPlan(playerId,name,rating);
+      if (revision!==p.revision) throw new AppError('Состав или ставки изменились. Проверьте замену ещё раз.',409);
+      // Refund while the old name is still available for the bet history.
+      for (const match of p.affected) refundChangedMatch(match);
+      run('UPDATE players SET name=?, name_key=?, rating=?, legacy_rating=NULL, rated_matches=0 WHERE id=?',
+        p.name,nameKey(p.name),p.rating,playerId);
+      run('UPDATE users SET verified_player_key=NULL WHERE verified_player_key=?',p.player.name_key);
+      run('INSERT INTO player_substitutions(player_id,previous_name,new_name,previous_rating,new_rating,refunded_bets) VALUES(?,?,?,?,?,?)',
+        playerId,p.player.name,p.name,p.player.rating,p.rating,p.bets.length);
+    });
+  }
   function saveConfig(input) {
     return transaction(() => {
       requireEditable();
@@ -576,6 +619,42 @@ export function createStore(filename) {
       run('UPDATE users SET code_hash=? WHERE id=?', digest(code), id);
       run('DELETE FROM sessions WHERE user_id=?', id);
       return code;
+    });
+  }
+  const hasTable = name => !!get("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",name);
+  function userDeletionPlan(id) {
+    integer(id,1,Number.MAX_SAFE_INTEGER,'Выберите аккаунт.');
+    const user=get('SELECT id,name,name_key,balance,debt FROM users WHERE id=?',id);
+    if (!user) throw new AppError('Аккаунт не найден.',404);
+    const bets=all('SELECT id,status,payout FROM bets WHERE user_id=? ORDER BY id',id);
+    const refunds=all('SELECT bet_id FROM refunded_bets WHERE user_id=? ORDER BY bet_id',id);
+    const reports=all('SELECT match_id,updated_at FROM match_reports WHERE user_id=? ORDER BY match_id',id);
+    const consents=hasTable('privacy_consents') ?
+      all('SELECT id,withdrawn_at FROM privacy_consents WHERE user_id=? ORDER BY id',id) : [];
+    const invites=hasTable('privacy_invites') ?
+      all('SELECT id,used_at,revoked_at FROM privacy_invites WHERE target_key=? ORDER BY id',user.name_key) : [];
+    const roster=!!get('SELECT 1 FROM players WHERE name_key=?',user.name_key);
+    const revision=digest(JSON.stringify([user,bets,refunds,reports,consents,invites,roster]));
+    return {user,bets,refunds,reports,consents,invites,roster,revision};
+  }
+  function previewUserDeletion(id) {
+    const p=userDeletionPlan(id);
+    return {name:p.user.name,balance:p.user.balance,betCount:p.bets.length,
+      pendingCount:p.bets.filter(b=>b.status==='pending').length,reportCount:p.reports.length,
+      consentCount:p.consents.length,inviteCount:p.invites.length,roster:p.roster,revision:p.revision};
+  }
+  function deleteUser(id, revision, confirmed) {
+    return transaction(()=>{
+      if (confirmed!==true) throw new AppError('Подтвердите удаление аккаунта.');
+      const p=userDeletionPlan(id);
+      if (revision!==p.revision) throw new AppError('Данные аккаунта изменились. Проверьте удаление ещё раз.',409);
+      for (const table of ['sessions','match_reports','bets','refunded_bets','ledger'])
+        run('DELETE FROM '+table+' WHERE user_id=?',id);
+      if (hasTable('privacy_consents')) run('DELETE FROM privacy_consents WHERE user_id=?',id);
+      if (hasTable('privacy_members')) run('DELETE FROM privacy_members WHERE user_id=?',id);
+      if (hasTable('privacy_invites')) run('DELETE FROM privacy_invites WHERE target_key=? '+
+        'AND NOT EXISTS (SELECT 1 FROM privacy_members m WHERE m.invite_id=privacy_invites.id)',p.user.name_key);
+      run('DELETE FROM users WHERE id=?',id);
     });
   }
   function verifyUser(id, verified) {
@@ -929,7 +1008,7 @@ export function createStore(filename) {
       })) : []
     };
   }
-  return { db, close:() => db.close(), setting, setSetting, register, loginUser, resetUserCode, verifyUser, createSession, session, logout,
+  return { db, close:() => db.close(), setting, setSetting, register, loginUser, resetUserCode, previewUserDeletion, deleteUser, verifyUser, createSession, session, logout,
     saveConfig, generate, placeBet, setBettingOpen, startMatch, finishMatch, enterResult, correctResult, submitReport, resolveReport,
-    previewGroupEdit, applyGroupEdit, saveCourtSchedule, state };
+    previewGroupEdit, applyGroupEdit, previewPlayerReplacement, applyPlayerReplacement, saveCourtSchedule, state };
 }

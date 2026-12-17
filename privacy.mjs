@@ -173,6 +173,14 @@ export function privacyStore(store) {
     if (!run('UPDATE privacy_invites SET revoked_at=? WHERE id=? AND used_at IS NULL AND revoked_at IS NULL', now(), id).changes)
       throw new AppError('Активное приглашение не найдено.', 404);
   }
+  function deleteInvite(id, confirmed) {
+    return transaction(() => {
+      if (confirmed!==true) throw new AppError('Подтвердите удаление приглашения.');
+      if (!get('SELECT 1 FROM privacy_invites WHERE id=?',id)) throw new AppError('Приглашение не найдено.',404);
+      run('UPDATE privacy_members SET invite_id=NULL WHERE invite_id=?',id);
+      run('DELETE FROM privacy_invites WHERE id=?',id);
+    });
+  }
   function revokeMember(id) {
     return transaction(() => {
       if (!run('UPDATE privacy_members SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL', now(), id).changes)
@@ -229,7 +237,7 @@ export function privacyStore(store) {
     };
     return visit(state);
   }
-  const result = { hasAccess, isMember, issueInvite, issueSharedInvite, revokeSharedInvite, register, join, withdraw, revokeInvite, revokeMember, summary, consentRecord, redactState };
+  const result = { hasAccess, isMember, issueInvite, issueSharedInvite, revokeSharedInvite, register, join, withdraw, revokeInvite, deleteInvite, revokeMember, summary, consentRecord, redactState };
   stores.set(store, result);
   return result;
 }

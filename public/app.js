@@ -822,7 +822,8 @@ function registrations() {
       (u.debt?'<small> · Коррекция '+fmt(u.debt)+'</small>':'')+'</td><td class="number">'+
       (u.canVerify ? button(u.verified?'Отозвать':'Подтвердить игрока','verify-user','ghost','check',
         'data-id="'+u.id+'" data-verified="'+(!u.verified)+'"') : '')+
-      button('Новый код','reset-code','ghost','lock','data-id="'+u.id+'"')+'</td></tr>').join('')+'</tbody></table></div></section>';
+      button('Новый код','reset-code','ghost','lock','data-id="'+u.id+'"')+
+      button('Удалить аккаунт','delete-user','danger','','data-id="'+u.id+'"')+'</td></tr>').join('')+'</tbody></table></div></section>';
 }
 function makeGroupDraft() {
   if (!state.groupEditor) return;
@@ -850,6 +851,20 @@ function groupSwapDialog(id, destination='') {
     <div class="swap-options">${groups.map(code=>'<div class="swap-group"><strong>Подгруппа '+code+'</strong>'+
       groupDraft.pools.filter(p=>p.pool===code).map(p=>'<button type="button" class="swap-option" data-action="group-swap" data-from="'+id+'" data-to="'+p.id+'">'+
         esc(groupPlayer(p.id)?.name || '')+' <span>↔</span></button>').join('')+'</div>').join('') || '<p class="hint">Нет доступных подгрупп.</p>'}</div>`);
+}
+function playerReplacementPanel() {
+  if (!state.tournament.generated || !state.players.length) return '';
+  return '<section class="panel"><div class="section-head"><h2>Замена игрока</h2></div>'+
+    '<p class="muted">Новый игрок займёт то же место в сетке. Ставки на его матчи будут возвращены на балансы.</p>'+
+    '<form class="form-stack" data-form="replace-player">'+
+    '<label class="field">Кого заменить<select class="input" name="playerId" required>'+
+    '<option value="" selected disabled>Выберите игрока</option>'+
+    state.players.map(p=>'<option value="'+p.id+'">'+esc(p.name)+' · '+esc(p.pool || 'сетка')+'</option>').join('')+
+    '</select></label><label class="field">ФИО нового игрока<input name="name" maxlength="100" required placeholder="Имя и фамилия"></label>'+
+    '<label class="field">Рейтинг нового игрока<input name="rating" type="number" min="0" max="5" step="0.01" placeholder="Без рейтинга"></label>'+
+    '<p class="hint">Без рейтинга для коэффициентов используется значение '+fmt(state.tournament.unratedRating)+
+    '. Замена доступна, пока у выбранного игрока нет начатых или завершённых матчей.</p>'+
+    '<div class="form-actions"><button type="submit" class="btn btn-primary">Проверить замену</button></div></form></section>';
 }
 function groupEditorPage() {
   if (!state.groupEditor) return '<div class="panel">'+empty('Редактор пока недоступен','Создайте сетку независимых групп в настройках.')+'</div>';
@@ -918,12 +933,13 @@ function privacyAdmin() {
     '<button class="btn btn-primary" type="submit" '+(ready?'':'disabled')+'>Создать приглашение</button></form>'+
     '<div class="privacy-list">'+p.invites.map(i=>'<div class="privacy-row"><span><strong>'+esc(i.name)+'</strong><small>'+
       (i.usedAt?'Использовано':i.revokedAt?'Отозвано':'Действует')+' · '+date(i.createdAt)+'</small></span>'+
-      (!i.usedAt && !i.revokedAt?button('Отозвать','privacy-revoke-invite','secondary','','data-id="'+i.id+'"'):'')+'</div>').join('')+'</div></section>'+
+      '<div class="form-actions">'+(!i.usedAt && !i.revokedAt?button('Отозвать','privacy-revoke-invite','secondary','','data-id="'+i.id+'"'):'')+
+      button('Удалить приглашение','delete-invite','danger','','data-id="'+i.id+'"')+'</div></div>').join('')+'</div></section>'+
     '<section class="panel"><h2>Доступ участников</h2><div class="privacy-list">'+
     p.members.map(m=>'<div class="privacy-row"><span><strong>'+esc(m.name)+'</strong><small>'+
       (m.active?'Доступ открыт':m.withdrawnAt?'Согласие отозвано':m.revokedAt?'Доступ закрыт':'Ожидает согласия')+
-      '</small></span>'+ (m.approvedAt && !m.revokedAt?button('Закрыть доступ','privacy-revoke-member','secondary','','data-id="'+m.id+'"'):'')+
-      '</div>').join('')+'</div></section>'+
+      '</small></span><div class="form-actions">'+(m.approvedAt && !m.revokedAt?button('Закрыть доступ','privacy-revoke-member','secondary','','data-id="'+m.id+'"'):'')+
+      button('Удалить аккаунт','delete-user','danger','','data-id="'+m.id+'"')+'</div></div>').join('')+'</div></section>'+
     '<section class="panel"><h2>Журнал согласий</h2><p class="muted">Последние 200 записей.</p><div class="privacy-list">'+
     p.records.map(r=>'<div class="privacy-row"><span><strong>'+esc(r.name)+'</strong><small>'+date(r.acceptedAt)+
       (r.withdrawnAt?' · Отозвано '+date(r.withdrawnAt):'')+'</small></span>'+
@@ -945,7 +961,7 @@ function adminPage() {
       esc(state.network.phoneUrl)+'">'+esc(state.network.phoneUrl)+'</a></span>'+button('Скопировать ссылку','phone-link','secondary')+'</div>' : '')+
     '<div class="toolbar"><div class="tabs">'+tabs.map(([v,l])=>'<button type="button" class="tab '+
       (adminTab===v?'active':'')+'" data-action="admin-tab" data-value="'+v+'">'+l+'</button>').join('')+'</div></div>'+
-    (adminTab==='config'?adminConfig():adminTab==='groups'?groupEditorPage():adminTab==='courts'?courtEditorPage():adminTab==='matches'?adminMatches():adminTab==='privacy'?privacyAdmin():registrations());
+    (adminTab==='config'?adminConfig():adminTab==='groups'?playerReplacementPanel()+groupEditorPage():adminTab==='courts'?courtEditorPage():adminTab==='matches'?adminMatches():adminTab==='privacy'?privacyAdmin():registrations());
 }
 function render() {
   if (!state) return;
@@ -1143,6 +1159,29 @@ async function handleAction(el) {
       'Код приглашения перестанет работать.','Отозвать','privacy-confirm-invite',id);
     case 'privacy-confirm-invite':
       await api('/api/admin/privacy/invites/'+id+'/revoke',{}); closeDialog(); await refresh(); return toast('Приглашение отозвано.');
+    case 'delete-invite': {
+      const invite=state.privacy?.invites.find(i=>i.id===id);
+      if (!invite) return;
+      return confirmAction('Удалить приглашение?',invite.name+'. Код перестанет работать. Доступ уже зарегистрированного аккаунта сохранится.',
+        'Удалить','confirm-delete-invite',id);
+    }
+    case 'confirm-delete-invite':
+      await api('/api/admin/privacy/invites/'+id+'/delete',{confirmed:true});
+      closeDialog(); await refresh(); return toast('Приглашение удалено.');
+    case 'delete-user': {
+      const plan=await api('/api/admin/users/'+id+'/delete-preview',{});
+      return showDialog('Удалить аккаунт?','<p><strong>'+esc(plan.name)+'</strong></p>'+
+        '<div class="notice warn">Будут удалены аккаунт, его сеансы, ставки и записи согласия. Баланс '+fmt(plan.balance)+
+        ' очков исчезнет. Ставок '+plan.betCount+', из них ожидающих '+plan.pendingCount+'.</div>'+
+        '<p class="hint">Записей согласия '+plan.consentCount+', отчётов '+plan.reportCount+'. Результаты матчей и состав турнира сохранятся.'+
+        (plan.roster?' Имя игрока останется в составе.':'')+' Отменить удаление нельзя.</p>'+
+        '<div class="form-actions">'+button('Удалить аккаунт','confirm-delete-user','danger')+
+        button('Отмена','close-dialog','secondary')+'</div>',{type:'delete-user',id,revision:plan.revision});
+    }
+    case 'confirm-delete-user':
+      if (modalContext?.type!=='delete-user') return;
+      await api('/api/admin/users/'+modalContext.id+'/delete',{revision:modalContext.revision,confirmed:true});
+      closeDialog(); await refresh(); return toast('Аккаунт удалён.');
     case 'privacy-revoke-member': return confirmAction('Закрыть доступ?',
       'Сеансы участника будут завершены. История турнира сохранится.','Закрыть доступ','privacy-confirm-member',id);
     case 'privacy-confirm-member':
@@ -1256,6 +1295,11 @@ async function handleAction(el) {
       if (!groupPreview) return;
       await api('/api/admin/groups/apply',{...groupPreview,confirmed:true});
       draft=null; groupDraft=null; groupPreview=null; courtDraft=null; closeDialog(); await refresh(); return toast('Группы и сетки обновлены.');
+    case 'replace-player-apply': {
+      if (modalContext?.type!=='replace-player') return;
+      await api('/api/admin/players/replace/apply',{...modalContext.input,revision:modalContext.revision,confirmed:true});
+      closeDialog(); await refresh(); return toast('Игрок заменён. Ставки на его матчи возвращены.');
+    }
     case 'logout-user':
       await api('/api/logout',{role:'user'}); await refresh(); return toast('Вы вышли из аккаунта игрока.');
     case 'logout-admin':
@@ -1500,6 +1544,17 @@ document.addEventListener('submit', async (event) => {
           distribution:draft.distribution,unratedRating:draft.unratedRating,dynamicRating:draft.dynamicRating,
           ratingK:draft.ratingK,players:draft.players},'PUT');
         draft=null; groupDraft=null; courtDraft=null; await refresh(); toast('Настройки сохранены.'); break;
+      case 'replace-player': {
+        const input={playerId:Number(data.playerId),name:data.name,rating:data.rating===''?null:Number(data.rating)};
+        const plan=await api('/api/admin/players/replace/preview',input);
+        showDialog('Проверка замены','<p class="muted">'+esc(plan.oldName)+' → <strong>'+esc(plan.newName)+'</strong></p>'+
+          '<div class="notice warn">Место в сетке и расписание сохранятся. Матчей с заменой '+plan.matchCount+
+          '. Ставок к возврату '+plan.refundCount+' на '+fmt(plan.refundPoints)+' очков.</div>'+
+          '<p class="hint">Коэффициенты этих матчей будут пересчитаны. После регистрации нового игрока подтвердите его во вкладке «Регистрации».</p>'+
+          '<div class="form-actions">'+button('Подтвердить замену','replace-player-apply','primary','check')+
+          button('Отмена','close-dialog','secondary')+'</div>',{type:'replace-player',input,revision:plan.revision});
+        break;
+      }
       case 'bet':
         await api('/api/bets',{matchId:modalContext.id,playerId:modalContext.playerId,stake:Number(data.stake)});
         closeDialog(); await refresh(); toast('Ставка принята.'); break;
