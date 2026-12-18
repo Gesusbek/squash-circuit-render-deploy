@@ -3,7 +3,7 @@ services:
     name: squash-circuit
     runtime: docker
     plan: free
-    healthCheckPath: /
+    healthCheckPath: /api/platform/state
     envVars:
       - key: DATABASE_URL
         sync: false
