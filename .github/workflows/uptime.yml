@@ -2,7 +2,7 @@ name: Squash Circuit uptime
 
 on:
   schedule:
-    - cron: '*/7 * * * *'
+    - cron: '3,10,17,24,31,38,45,52,59 * * * *'
   workflow_dispatch:
 
 permissions: {}
