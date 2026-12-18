@@ -1,6 +1,7 @@
 import { mkdirSync, statSync, chownSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { startRenderKeepalive } from './render-keepalive.mjs';
 
 const dbPath=process.env.DB_PATH || '/app/data/tournament.sqlite';
 const directory=dirname(dbPath);
@@ -20,3 +21,4 @@ if (importRenderSeed(dbPath,process.env.RENDER_SEED_PATH || '/etc/secrets/tourna
 process.argv[1]=fileURLToPath(new URL('./server.mjs',import.meta.url));
 await import(join(dirname(fileURLToPath(import.meta.url)),'server.mjs'));
 }
+startRenderKeepalive();
